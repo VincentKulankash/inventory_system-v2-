@@ -1,29 +1,61 @@
-# Environment variables
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
 
-# Python
-__pycache__/
-*.py[cod]
+# Python virtual environments
 .venv/
 venv/
+env/
 
-# Node
-node_modules/
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Python testing and coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Python packaging and builds
+*.egg-info/
+.eggs/
+wheels/
+build/
 dist/
 
-# Database
+# Flask instance configuration
+instance/
+
+# Node dependencies
+node_modules/
+
+# Frontend build and cache
+dist/
+.vite/
+coverage/
+
+# Database files
 *.db
+*.sqlite
 *.sqlite3
 
 # Logs
 *.log
+npm-debug.log*
+yarn-debug.log*
 
-# IDE
+# IDE and editor settings
 .vscode/
 .idea/
 
-# OS
+# Operating system files
 .DS_Store
 Thumbs.db
