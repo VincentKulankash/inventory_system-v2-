@@ -12,6 +12,18 @@ class Config:
     TOTP_ENCRYPTION_KEY = os.getenv("TOTP_ENCRYPTION_KEY")
     VERIFICATION_CODE_SECRET = os.getenv("VERIFICATION_CODE_SECRET") or SECRET_KEY
 
+    #Email delivery (Gmail SMTP)
+    MAIL_SERVER = os.getenv("MAIL_SERVER", "smtp.gmail.com")
+    MAIL_PORT = int(os.getenv("MAIL_PORT", "587"))
+    MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "True").lower() == "true"
+    MAIL_USERNAME = os.getenv("MAIL_USERNAME")
+    MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
+    MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER") or MAIL_USERNAME
+    MAIL_DEFAULT_SENDER_NAME = os.getenv(
+        "MAIL_DEFAULT_SENDER_NAME",
+        "Inventory Management",
+    )
+
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 

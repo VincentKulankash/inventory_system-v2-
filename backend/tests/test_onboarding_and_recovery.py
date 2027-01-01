@@ -177,6 +177,205 @@ def test_interrupted_setup_resumes_without_duplicate_admin(app, client):
         assert User.query.count() == 1
 
 
+
+def test_already_verified_email_does_not_grant_onboarding_session(app, client):
+    # Browser A registers the administrator.
+    csrf_a = get_csrf_token(client)
+
+    register = client.post(
+        "/api/auth/setup/register",
+        json={
+            "email": "admin@example.com",
+            "password": "StrongPassword!1",
+        },
+        headers={"X-CSRFToken": csrf_a},
+    )
+    assert register.status_code == 201
+
+    # Simulate a database record whose primary email is already verified.
+    with app.app_context():
+        user = User.query.filter_by(email="admin@example.com").first()
+        assert user is not None
+        user.email_verified_at = datetime.now(timezone.utc)
+        db.session.commit()
+
+    # Browser B has no onboarding session.
+    attacker = app.test_client()
+    csrf_b = get_csrf_token(attacker)
+
+    # A verified email must not allow another client to establish a session.
+    response = attacker.post(
+        "/api/auth/setup/verify-primary-email",
+        json={"code": "123456"},
+        headers={"X-CSRFToken": csrf_b},
+    )
+
+    assert response.status_code == 401
+
+    # Setup status must not disclose the administrator's email to Browser B.
+    status = attacker.get("/api/auth/setup/status").get_json()
+
+    assert status["has_admin"] is True
+    assert "email" not in status
+
+    # The original onboarding session remains valid.
+    csrf_a = get_csrf_token(client)
+    totp_init = client.post(
+        "/api/auth/setup/totp/init",
+        json={},
+        headers={"X-CSRFToken": csrf_a},
+    )
+
+    assert totp_init.status_code == 200
+
+
+def test_registration_rate_limit_per_ip_and_email(client):
+    payload = {
+        "email": "admin@example.com",
+        "password": "StrongPassword!1",
+    }
+
+    # The first five requests should be permitted.
+    for attempt in range(5):
+        csrf = get_csrf_token(client)
+
+        response = client.post(
+            "/api/auth/setup/register",
+            json=payload,
+            headers={"X-CSRFToken": csrf},
+        )
+
+        assert response.status_code in (200, 201), (
+            f"Registration attempt {attempt + 1} unexpectedly failed: "
+            f"{response.get_json()}"
+        )
+
+    # The sixth request exceeds the 5-per-15-minute limit.
+    csrf = get_csrf_token(client)
+
+    blocked = client.post(
+        "/api/auth/setup/register",
+        json=payload,
+        headers={"X-CSRFToken": csrf},
+    )
+
+    assert blocked.status_code == 429
+
+
+def test_totp_confirmation_rate_limit(app, client):
+    csrf = get_csrf_token(client)
+
+    # Register the administrator.
+    register = client.post(
+        "/api/auth/setup/register",
+        json={
+            "email": "admin@example.com",
+            "password": "StrongPassword!1",
+        },
+        headers={"X-CSRFToken": csrf},
+    )
+    assert register.status_code == 201
+
+    csrf = get_csrf_token(client)
+
+    # Verify the primary email.
+    primary_code = _last_outbox_code(app, "verify_primary_email")
+
+    verification = client.post(
+        "/api/auth/setup/verify-primary-email",
+        json={"code": primary_code},
+        headers={"X-CSRFToken": csrf},
+    )
+    assert verification.status_code == 200
+
+    # Initialise TOTP.
+    init = client.post(
+        "/api/auth/setup/totp/init",
+        json={},
+        headers={"X-CSRFToken": csrf},
+    )
+    assert init.status_code == 200
+
+    # Five invalid confirmation attempts are allowed.
+    for attempt in range(5):
+        response = client.post(
+            "/api/auth/setup/totp/confirm",
+            json={"totp_code": "not-a-valid-code"},
+            headers={"X-CSRFToken": csrf},
+        )
+
+        assert response.status_code == 400, (
+            f"Unexpected response on attempt {attempt + 1}: "
+            f"{response.get_json()}"
+        )
+
+    # The sixth attempt must be rate-limited.
+    blocked = client.post(
+        "/api/auth/setup/totp/confirm",
+        json={"totp_code": "not-a-valid-code"},
+        headers={"X-CSRFToken": csrf},
+    )
+
+    assert blocked.status_code == 429
+
+
+def test_account_recovery_requires_fresh_csrf_token(app, client, admin_factory):
+    user, _ = admin_factory(
+        email="admin@example.com",
+        password="OldPassword!1",
+        recovery_email="recovery@example.com",
+        recovery_verified=True,
+    )
+
+    # Capture the CSRF token before recovery.
+    old_csrf = get_csrf_token(client)
+
+    # Request recovery.
+    request = client.post(
+        "/api/auth/recovery/request",
+        json={
+            "email": user.email,
+            "recovery_email": "recovery@example.com",
+        },
+        headers={"X-CSRFToken": old_csrf},
+    )
+    assert request.status_code == 200
+
+    recovery_code = _last_outbox_code(app, "account_recovery")
+
+    # Complete recovery.
+    recovery = client.post(
+        "/api/auth/recovery/verify",
+        json={
+            "email": user.email,
+            "recovery_email": "recovery@example.com",
+            "code": recovery_code,
+            "new_password": "NewStrongPassword!2",
+        },
+        headers={"X-CSRFToken": old_csrf},
+    )
+    assert recovery.status_code == 200
+
+    # Recovery terminates the old session.
+    # The previous CSRF token must no longer work.
+    stale_request = client.post(
+        "/api/auth/setup/totp/init",
+        json={},
+        headers={"X-CSRFToken": old_csrf},
+    )
+    assert stale_request.status_code == 400
+
+    # Obtain a token for the new onboarding session.
+    new_csrf = get_csrf_token(client)
+
+    fresh_request = client.post(
+        "/api/auth/setup/totp/init",
+        json={},
+        headers={"X-CSRFToken": new_csrf},
+    )
+
+    assert fresh_request.status_code == 200
+
 def test_verification_code_expiry_reuse_attempt_limit_and_resend(app, client):
     csrf = get_csrf_token(client)
 
