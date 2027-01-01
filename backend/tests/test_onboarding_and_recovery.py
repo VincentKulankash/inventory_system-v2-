@@ -1,3 +1,4 @@
+
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
@@ -24,17 +25,24 @@ def _extract_secret_from_uri(uri: str) -> str:
     return params["secret"][0]
 
 
-def _complete_full_onboarding(app, client, email="admin@example.com", recovery="backup@example.com"):
+def _complete_full_onboarding(
+    app, client, email="admin@example.com", recovery="backup@example.com"
+):
     csrf = get_csrf_token(client)
+
     res_reg = client.post(
         "/api/auth/setup/register",
         json={"email": email, "password": "StrongPassword!1"},
         headers={"X-CSRFToken": csrf},
     )
     assert res_reg.status_code == 201
+
+    # Registration clears the previous session, so obtain a fresh CSRF token.
+    csrf = get_csrf_token(client)
+
     primary_code = _last_outbox_code(app, "verify_primary_email")
 
-    # Verify raw code is never stored in EmailVerificationCode
+    # Verify raw code is never stored in EmailVerificationCode.
     with app.app_context():
         stored = EmailVerificationCode.query.first()
         assert stored is not None
@@ -54,9 +62,11 @@ def _complete_full_onboarding(app, client, email="admin@example.com", recovery="
         headers={"X-CSRFToken": csrf},
     )
     assert res_totp_init.status_code == 200
-    secret = _extract_secret_from_uri(res_totp_init.get_json()["provisioning_uri"])
+    secret = _extract_secret_from_uri(
+        res_totp_init.get_json()["provisioning_uri"]
+    )
 
-    # Cannot access protected endpoints before setup completion
+    # Cannot access protected endpoints before setup completion.
     assert client.get("/api/auth/me").status_code == 401
 
     totp_code = pyotp.TOTP(secret).now()
@@ -74,6 +84,7 @@ def _complete_full_onboarding(app, client, email="admin@example.com", recovery="
         headers={"X-CSRFToken": csrf},
     )
     assert res_rec_set.status_code == 200
+
     rec_code = _last_outbox_code(app, "verify_recovery_email")
 
     res_rec_verify = client.post(
@@ -83,6 +94,7 @@ def _complete_full_onboarding(app, client, email="admin@example.com", recovery="
     )
     assert res_rec_verify.status_code == 200
     assert res_rec_verify.get_json()["setup_complete"] is True
+
     return secret
 
 
@@ -97,16 +109,19 @@ def test_full_first_admin_onboarding_and_prevent_second_admin(app, client):
     assert status_after["has_admin"] is True
     assert status_after["setup_complete"] is True
 
-    # Prevent registering a second administrator
+    # Prevent registering a second administrator.
     csrf = get_csrf_token(client)
     second = client.post(
         "/api/auth/setup/register",
-        json={"email": "second@example.com", "password": "AnotherPassword!1"},
+        json={
+            "email": "second@example.com",
+            "password": "AnotherPassword!1",
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert second.status_code == 409
 
-    # Login now works with primary email + password + TOTP
+    # Login now works with primary email + password + TOTP.
     login_res = client.post(
         "/api/auth/login",
         json={
@@ -122,50 +137,75 @@ def test_full_first_admin_onboarding_and_prevent_second_admin(app, client):
 
 def test_interrupted_setup_resumes_without_duplicate_admin(app, client):
     csrf = get_csrf_token(client)
-    assert (
-        client.post(
-            "/api/auth/setup/register",
-            json={"email": "admin@example.com", "password": "StrongPassword!1"},
-            headers={"X-CSRFToken": csrf},
-        ).status_code
-        == 201
-    )
 
-    # Interrupted: different email cannot hijack setup
+    register = client.post(
+        "/api/auth/setup/register",
+        json={
+            "email": "admin@example.com",
+            "password": "StrongPassword!1",
+        },
+        headers={"X-CSRFToken": csrf},
+    )
+    assert register.status_code == 201
+
+    # Registration clears the previous session, so obtain a fresh CSRF token.
+    csrf = get_csrf_token(client)
+
+    # Interrupted: different email cannot hijack setup.
     hijack = client.post(
         "/api/auth/setup/register",
-        json={"email": "other@example.com", "password": "StrongPassword!1"},
+        json={
+            "email": "other@example.com",
+            "password": "StrongPassword!1",
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert hijack.status_code == 409
 
-    # Same admin resumes cleanly without creating a second User row
+    # Same admin resumes cleanly without creating a second User row.
     resume = client.post(
         "/api/auth/setup/register",
-        json={"email": "admin@example.com", "password": "StrongPassword!1"},
+        json={
+            "email": "admin@example.com",
+            "password": "StrongPassword!1",
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert resume.status_code == 200
+
     with app.app_context():
         assert User.query.count() == 1
 
 
 def test_verification_code_expiry_reuse_attempt_limit_and_resend(app, client):
     csrf = get_csrf_token(client)
-    client.post(
+
+    register = client.post(
         "/api/auth/setup/register",
-        json={"email": "admin@example.com", "password": "StrongPassword!1"},
+        json={
+            "email": "admin@example.com",
+            "password": "StrongPassword!1",
+        },
         headers={"X-CSRFToken": csrf},
     )
+    assert register.status_code == 201
+
+    # Registration clears the previous session, so obtain a fresh CSRF token.
+    csrf = get_csrf_token(client)
+
     first_code = _last_outbox_code(app, "verify_primary_email")
 
-    # Resend invalidates first_code
+    # Resend invalidates first_code.
     resend_res = client.post(
         "/api/auth/setup/resend-code",
-        json={"email": "admin@example.com", "purpose": "verify_primary_email"},
+        json={
+            "email": "admin@example.com",
+            "purpose": "verify_primary_email",
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert resend_res.status_code == 200
+
     second_code = _last_outbox_code(app, "verify_primary_email")
     assert first_code != second_code
 
@@ -176,8 +216,10 @@ def test_verification_code_expiry_reuse_attempt_limit_and_resend(app, client):
     )
     assert old_attempt.status_code == 400
 
-    # 4 more wrong attempts (after old_attempt above) reach 5 total and lock out second_code
+    # Four more wrong attempts (after old_attempt above) reach five total
+    # and lock out second_code.
     wrong = "000000" if second_code != "000000" else "999999"
+
     for idx in range(4):
         r = client.post(
             "/api/auth/setup/verify-primary-email",
@@ -186,7 +228,7 @@ def test_verification_code_expiry_reuse_attempt_limit_and_resend(app, client):
         )
         assert r.status_code == (429 if idx == 3 else 400)
 
-    # Even the real second_code is now locked out
+    # Even the real second_code is now locked out.
     locked = client.post(
         "/api/auth/setup/verify-primary-email",
         json={"email": "admin@example.com", "code": second_code},
@@ -194,15 +236,22 @@ def test_verification_code_expiry_reuse_attempt_limit_and_resend(app, client):
     )
     assert locked.status_code == 400
 
-    # Resend again, expire it in DB, and verify expiry rejection
+    # Resend again, expire it in DB, and verify expiry rejection.
     client.post(
         "/api/auth/setup/resend-code",
-        json={"email": "admin@example.com", "purpose": "verify_primary_email"},
+        json={
+            "email": "admin@example.com",
+            "purpose": "verify_primary_email",
+        },
         headers={"X-CSRFToken": csrf},
     )
+
     third_code = _last_outbox_code(app, "verify_primary_email")
+
     with app.app_context():
-        latest = EmailVerificationCode.query.filter_by(consumed_at=None).first()
+        latest = EmailVerificationCode.query.filter_by(
+            consumed_at=None
+        ).first()
         latest.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         db.session.commit()
 
@@ -214,18 +263,26 @@ def test_verification_code_expiry_reuse_attempt_limit_and_resend(app, client):
     assert expired.status_code == 400
     assert "expired" in expired.get_json()["error"].lower()
 
-    # Resend rate limit: 4th resend within 15m hits 429 (we already did 2 resends above)
+    # Resend rate limit: fourth resend within 15 minutes hits 429.
+    # We already did two resends above.
     assert (
         client.post(
             "/api/auth/setup/resend-code",
-            json={"email": "admin@example.com", "purpose": "verify_primary_email"},
+            json={
+                "email": "admin@example.com",
+                "purpose": "verify_primary_email",
+            },
             headers={"X-CSRFToken": csrf},
         ).status_code
         == 200
     )
+
     rate_limited = client.post(
         "/api/auth/setup/resend-code",
-        json={"email": "admin@example.com", "purpose": "verify_primary_email"},
+        json={
+            "email": "admin@example.com",
+            "purpose": "verify_primary_email",
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert rate_limited.status_code == 429
@@ -239,57 +296,85 @@ def test_login_rate_limiting_per_account_and_ip(client, admin_factory):
     for _ in range(5):
         r = client.post(
             "/api/auth/login",
-            json={"email": user.email, "password": "WrongPassword", "totp_code": code},
+            json={
+                "email": user.email,
+                "password": "WrongPassword",
+                "totp_code": code,
+            },
             headers={"X-CSRFToken": csrf},
         )
         assert r.status_code == 401
 
-    # 6th attempt for same IP + email returns 429
+    # Sixth attempt for same IP + email returns 429.
     blocked = client.post(
         "/api/auth/login",
-        json={"email": user.email, "password": "StrongPass!123", "totp_code": code},
+        json={
+            "email": user.email,
+            "password": "StrongPass!123",
+            "totp_code": code,
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert blocked.status_code == 429
 
-    # Non-existent email also hits the same 5/15m limit without revealing existence
+    # Non-existent email also hits the same 5/15m limit without revealing existence.
     for _ in range(5):
         r = client.post(
             "/api/auth/login",
-            json={"email": "unknown@example.com", "password": "x", "totp_code": code},
+            json={
+                "email": "unknown@example.com",
+                "password": "x",
+                "totp_code": code,
+            },
             headers={"X-CSRFToken": csrf},
         )
         assert r.status_code == 401
+
     assert (
         client.post(
             "/api/auth/login",
-            json={"email": "unknown@example.com", "password": "x", "totp_code": code},
+            json={
+                "email": "unknown@example.com",
+                "password": "x",
+                "totp_code": code,
+            },
             headers={"X-CSRFToken": csrf},
         ).status_code
         == 429
     )
 
 
-def test_recovery_rate_limiting_and_unverified_recovery_rejected(app, client, admin_factory):
-    user, _ = admin_factory(recovery_email="unverified@example.com", recovery_verified=False)
+def test_recovery_rate_limiting_and_unverified_recovery_rejected(
+    app, client, admin_factory
+):
+    user, _ = admin_factory(
+        recovery_email="unverified@example.com",
+        recovery_verified=False,
+    )
     csrf = get_csrf_token(client)
 
-    # Generic 200 response even when recovery email is unverified (no disclosure)
+    # Generic 200 response even when recovery email is unverified (no disclosure).
     for _ in range(3):
         res = client.post(
             "/api/auth/recovery/request",
-            json={"email": user.email, "recovery_email": "unverified@example.com"},
+            json={
+                "email": user.email,
+                "recovery_email": "unverified@example.com",
+            },
             headers={"X-CSRFToken": csrf},
         )
         assert res.status_code == 200
 
-    # No code was actually dispatched for unverified recovery email
+    # No code was actually dispatched for unverified recovery email.
     assert app.extensions.get("email_outbox", []) == []
 
-    # 4th request hits 429
+    # Fourth request hits 429.
     limited = client.post(
         "/api/auth/recovery/request",
-        json={"email": user.email, "recovery_email": "unverified@example.com"},
+        json={
+            "email": user.email,
+            "recovery_email": "unverified@example.com",
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert limited.status_code == 429
@@ -305,9 +390,10 @@ def test_account_recovery_resets_totp_invalidates_old_sessions_and_requires_reen
         recovery_verified=True,
     )
 
-    # Simulate an existing authenticated session in a second browser client
+    # Simulate an existing authenticated session in a second browser client.
     old_browser = app.test_client()
     old_csrf = get_csrf_token(old_browser)
+
     assert (
         old_browser.post(
             "/api/auth/login",
@@ -322,17 +408,21 @@ def test_account_recovery_resets_totp_invalidates_old_sessions_and_requires_reen
     )
     assert old_browser.get("/api/auth/me").status_code == 200
 
-    # Request recovery
+    # Request recovery.
     csrf = get_csrf_token(client)
     req_res = client.post(
         "/api/auth/recovery/request",
-        json={"email": user.email, "recovery_email": "recovery@example.com"},
+        json={
+            "email": user.email,
+            "recovery_email": "recovery@example.com",
+        },
         headers={"X-CSRFToken": csrf},
     )
     assert req_res.status_code == 200
+
     rec_code = _last_outbox_code(app, "account_recovery")
 
-    # Complete recovery
+    # Complete recovery.
     verify_res = client.post(
         "/api/auth/recovery/verify",
         json={
@@ -346,14 +436,15 @@ def test_account_recovery_resets_totp_invalidates_old_sessions_and_requires_reen
     assert verify_res.status_code == 200
     assert verify_res.get_json()["next_step"] == "setup_totp"
 
-    # Primary email notification sent
+    # Primary email notification sent.
     outbox = app.extensions.get("email_outbox", [])
     assert any(
-        item.get("type") == "recovery_notification" and item.get("to_email") == user.email
+        item.get("type") == "recovery_notification"
+        and item.get("to_email") == user.email
         for item in outbox
     )
 
-    # Recovery code cannot be reused
+    # Recovery code cannot be reused.
     reuse_res = client.post(
         "/api/auth/recovery/verify",
         json={
@@ -366,10 +457,10 @@ def test_account_recovery_resets_totp_invalidates_old_sessions_and_requires_reen
     )
     assert reuse_res.status_code == 400
 
-    # Old session is immediately invalidated
+    # Old session is immediately invalidated.
     assert old_browser.get("/api/auth/me").status_code == 401
 
-    # Login blocked until TOTP re-enrolment is complete
+    # Login blocked until TOTP re-enrolment is complete.
     blocked_login = client.post(
         "/api/auth/login",
         json={
@@ -381,7 +472,7 @@ def test_account_recovery_resets_totp_invalidates_old_sessions_and_requires_reen
     )
     assert blocked_login.status_code == 403
 
-    # Re-enrol TOTP
+    # Re-enrol TOTP.
     csrf_reenrol = get_csrf_token(client)
     totp_init = client.post(
         "/api/auth/setup/totp/init",
@@ -389,21 +480,27 @@ def test_account_recovery_resets_totp_invalidates_old_sessions_and_requires_reen
         headers={"X-CSRFToken": csrf_reenrol},
     )
     assert totp_init.status_code == 200
-    new_secret = _extract_secret_from_uri(totp_init.get_json()["provisioning_uri"])
+
+    new_secret = _extract_secret_from_uri(
+        totp_init.get_json()["provisioning_uri"]
+    )
     assert new_secret != old_secret
 
     totp_confirm = client.post(
         "/api/auth/setup/totp/confirm",
-        json={"email": user.email, "totp_code": pyotp.TOTP(new_secret).now()},
+        json={
+            "email": user.email,
+            "totp_code": pyotp.TOTP(new_secret).now(),
+        },
         headers={"X-CSRFToken": csrf_reenrol},
     )
     assert totp_confirm.status_code == 200
     assert totp_confirm.get_json()["setup_complete"] is True
 
-    # Old session STILL cannot access protected endpoints even after re-enrolment
+    # Old session STILL cannot access protected endpoints even after re-enrolment.
     assert old_browser.get("/api/auth/me").status_code == 401
 
-    # New password + new TOTP succeeds
+    # New password + new TOTP succeeds.
     final_login = client.post(
         "/api/auth/login",
         json={
@@ -418,18 +515,52 @@ def test_account_recovery_resets_totp_invalidates_old_sessions_and_requires_reen
 
 def test_csrf_enforced_on_onboarding_and_recovery_state_changing_routes(client):
     endpoints_and_payloads = [
-        ("/api/auth/setup/register", {"email": "a@example.com", "password": "StrongPassword!1"}),
-        ("/api/auth/setup/verify-primary-email", {"email": "a@example.com", "code": "123456"}),
-        ("/api/auth/setup/totp/init", {"email": "a@example.com"}),
-        ("/api/auth/setup/totp/confirm", {"email": "a@example.com", "totp_code": "123456"}),
-        ("/api/auth/setup/recovery-email", {"email": "a@example.com", "recovery_email": "b@example.com"}),
-        ("/api/auth/setup/verify-recovery-email", {"email": "a@example.com", "code": "123456"}),
-        ("/api/auth/setup/resend-code", {"email": "a@example.com", "purpose": "verify_primary_email"}),
-        ("/api/auth/recovery/request", {"email": "a@example.com", "recovery_email": "b@example.com"}),
-        ("/api/auth/recovery/verify", {"email": "a@example.com", "recovery_email": "b@example.com", "code": "123456", "new_password": "StrongPassword!1"}),
+        (
+            "/api/auth/setup/register",
+            {"email": "a@example.com", "password": "StrongPassword!1"},
+        ),
+        (
+            "/api/auth/setup/verify-primary-email",
+            {"email": "a@example.com", "code": "123456"},
+        ),
+        (
+            "/api/auth/setup/totp/init",
+            {"email": "a@example.com"},
+        ),
+        (
+            "/api/auth/setup/totp/confirm",
+            {"email": "a@example.com", "totp_code": "123456"},
+        ),
+        (
+            "/api/auth/setup/recovery-email",
+            {"email": "a@example.com", "recovery_email": "b@example.com"},
+        ),
+        (
+            "/api/auth/setup/verify-recovery-email",
+            {"email": "a@example.com", "code": "123456"},
+        ),
+        (
+            "/api/auth/setup/resend-code",
+            {"email": "a@example.com", "purpose": "verify_primary_email"},
+        ),
+        (
+            "/api/auth/recovery/request",
+            {"email": "a@example.com", "recovery_email": "b@example.com"},
+        ),
+        (
+            "/api/auth/recovery/verify",
+            {
+                "email": "a@example.com",
+                "recovery_email": "b@example.com",
+                "code": "123456",
+                "new_password": "StrongPassword!1",
+            },
+        ),
     ]
 
     for path, payload in endpoints_and_payloads:
         res = client.post(path, json=payload)
-        assert res.status_code == 400, f"Expected CSRF 400 for {path}, got {res.status_code}"
+        assert res.status_code == 400, (
+            f"Expected CSRF 400 for {path}, got {res.status_code}"
+        )
         assert "csrf" in res.get_json()["error"].lower()
