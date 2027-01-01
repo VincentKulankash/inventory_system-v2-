@@ -65,7 +65,6 @@ export function TopBar({ onOpenMobileMenu }: TopBarProps) {
           <div className="hidden items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2.5 py-1 text-xs text-secondary md:flex">
             <UserCircle size={16} aria-hidden="true" className="text-primary" />
             <span className="font-medium text-foreground">{session.displayName}</span>
-            <span className="text-muted-foreground">(Simulated)</span>
           </div>
         ) : null}
 

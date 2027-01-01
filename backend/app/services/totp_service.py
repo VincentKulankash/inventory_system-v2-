@@ -23,6 +23,12 @@ def generate_totp_secret() -> str:
     return pyotp.random_base32()
 
 
+def build_totp_provisioning_uri(secret: str, email: str, issuer: str = "Mbogo Inventory") -> str:
+    """Build an otpauth:// provisioning URI for Google Authenticator QR codes."""
+    totp = pyotp.TOTP(secret, digits=TOTP_DIGITS, interval=TOTP_INTERVAL_SECONDS)
+    return totp.provisioning_uri(name=email, issuer_name=issuer)
+
+
 def encrypt_totp_secret(secret: str) -> str:
     """Encrypt a plaintext base32 TOTP secret for storage at rest."""
     if not secret:

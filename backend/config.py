@@ -10,6 +10,7 @@ load_dotenv()
 class Config:
     SECRET_KEY = os.getenv("SECRET_KEY")
     TOTP_ENCRYPTION_KEY = os.getenv("TOTP_ENCRYPTION_KEY")
+    VERIFICATION_CODE_SECRET = os.getenv("VERIFICATION_CODE_SECRET") or SECRET_KEY
 
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
@@ -30,6 +31,10 @@ class Config:
     # CSRF protection (bound to session lifetime)
     WTF_CSRF_TIME_LIMIT = None
     WTF_CSRF_HEADERS: ClassVar[list[str]] = ["X-CSRFToken", "X-CSRF-Token"]
+
+    # Rate limiting (in-memory storage for single-process local deployment)
+    RATELIMIT_STORAGE_URI = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
+    RATELIMIT_HEADERS_ENABLED = True
 
     # CORS origins for local Vite dev server and packaged Electron app
     CORS_ORIGINS: ClassVar[list[str]] = [

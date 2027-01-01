@@ -1,5 +1,4 @@
-
-import { Eye, EyeSlash, LockKey, SignIn } from '@phosphor-icons/react';
+import { Eye, EyeSlash, SignIn } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
@@ -10,8 +9,6 @@ import { ErrorSummary, FormField, INPUT_BASE_CLASS } from '../components/ui/Form
 import type { ValidationIssue } from '../components/ui/FormField';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
-import { API_CONFIG } from '../services/api';
-import { SIMULATED_ADMIN_HINT } from '../services/authService';
 
 export function LoginPage() {
   const { session, login } = useAuth();
@@ -19,9 +16,9 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [email, setEmail] = useState<string>(SIMULATED_ADMIN_HINT.email);
-  const [password, setPassword] = useState<string>(SIMULATED_ADMIN_HINT.password);
-  const [totpCode, setTotpCode] = useState<string>('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [issues, setIssues] = useState<ValidationIssue[]>([]);
   const [authError, setAuthError] = useState('');
@@ -54,7 +51,7 @@ export function LoginPage() {
     }
 
     const trimmedTotp = totpCode.trim();
-    if (API_CONFIG.mode === 'http' && !/^\d{6}$/.test(trimmedTotp)) {
+    if (!/^\d{6}$/.test(trimmedTotp)) {
       nextIssues.push({
         fieldId: 'login-totp',
         message: 'Enter the 6-digit authenticator code.',
@@ -70,7 +67,7 @@ export function LoginPage() {
       await login({
         email: email.trim().toLowerCase(),
         password,
-        totp_code: trimmedTotp || undefined,
+        totp_code: trimmedTotp,
       });
       showToast('Signed in as Store Administrator.', 'success');
       navigate(from, { replace: true });
@@ -101,25 +98,7 @@ export function LoginPage() {
             </div>
           </div>
 
-          <div className="mt-5 rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-secondary">
-            <div className="flex items-center gap-1.5 font-semibold text-foreground">
-              <LockKey size={14} aria-hidden="true" className="text-primary" />
-              <span>Simulated Frontend Sign-In</span>
-            </div>
-            <p className="mt-1 leading-relaxed">
-              This stage runs against frontend mock data. Demo credentials:{' '}
-              <code className="font-data rounded bg-white px-1 py-0.5 text-foreground">
-                {SIMULATED_ADMIN_HINT.email}
-              </code>{' '}
-              /{' '}
-              <code className="font-data rounded bg-white px-1 py-0.5 text-foreground">
-                {SIMULATED_ADMIN_HINT.password}
-              </code>
-              .
-            </p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
             <ErrorSummary issues={issues} />
 
             {authError ? (
@@ -182,12 +161,8 @@ export function LoginPage() {
             <FormField
               id="login-totp"
               label="Authenticator Code (TOTP)"
-              required={API_CONFIG.mode === 'http'}
-              hint={
-                API_CONFIG.mode === 'http'
-                  ? 'Enter the 6-digit code from Google Authenticator.'
-                  : 'Required when connected to the Flask backend.'
-              }
+              required
+              hint="Enter the 6-digit code from Google Authenticator."
               error={totpError}
             >
               <input

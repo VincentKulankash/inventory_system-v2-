@@ -1,95 +1,110 @@
-
-import { ApiClientError } from '../types/api';
-import type { AdminSession, LoginRequest, LoginResponse } from '../types/auth';
-import { API_CONFIG, API_ENDPOINTS, clearCsrfToken, httpRequest, simulateLatency } from './api';
-
-const SIMULATED_SESSION_KEY = 'mbogo_v2_simulated_session';
-
-/**
- * Simulated single-administrator credentials for frontend-only prototyping.
- * Real password hashing and session management will be handled by the Flask backend.
- */
-export const SIMULATED_ADMIN_HINT = {
-  email: 'admin@example.com',
-  password: 'password123',
-} as const;
+import type {
+  AdminSession,
+  LoginRequest,
+  LoginResponse,
+  RecoveryRequestPayload,
+  RecoveryVerifyPayload,
+  SetupStatusResponse,
+  SetupTotpInitResponse,
+} from '../types/auth';
+import { API_ENDPOINTS, clearCsrfToken, httpRequest } from './api';
 
 export const authService = {
   async login(payload: LoginRequest): Promise<LoginResponse> {
-    if (API_CONFIG.mode === 'http') {
-      const email = payload.email.trim().toLowerCase();
-
-      const res = await httpRequest<LoginResponse>(API_ENDPOINTS.auth.login, {
-        method: 'POST',
-        body: JSON.stringify({
-          email,
-          password: payload.password,
-          totp_code: payload.totp_code?.trim() ?? '',
-        }),
-      });
-      clearCsrfToken();
-      return res;
-    }
-
-    await simulateLatency(180);
-
     const email = payload.email.trim().toLowerCase();
-    const password = payload.password;
-
-    if (!email || !password) {
-      throw new ApiClientError('Please enter both email and password.', 400);
-    }
-
-    if (
-      email !== SIMULATED_ADMIN_HINT.email ||
-      password.length < 4
-    ) {
-      throw new ApiClientError(
-        'Invalid administrator credentials. Use the configured email for the frontend prototype.',
-        401,
-      );
-    }
-
-    const session: AdminSession = {
-      email,
-      displayName: 'Store Administrator',
-      authenticatedAt: new Date().toISOString(),
-      authMode: 'simulated',
-    };
-
-    sessionStorage.setItem(SIMULATED_SESSION_KEY, JSON.stringify(session));
-    return { session };
+    const res = await httpRequest<LoginResponse>(API_ENDPOINTS.auth.login, {
+      method: 'POST',
+      body: JSON.stringify({
+        email,
+        password: payload.password,
+        totp_code: payload.totp_code.trim(),
+      }),
+    });
+    clearCsrfToken();
+    return res;
   },
 
   async logout(): Promise<void> {
-    if (API_CONFIG.mode === 'http') {
-      await httpRequest<void>(API_ENDPOINTS.auth.logout, { method: 'POST' });
-      clearCsrfToken();
-      return;
-    }
-
-    await simulateLatency(60);
-    sessionStorage.removeItem(SIMULATED_SESSION_KEY);
+    await httpRequest<void>(API_ENDPOINTS.auth.logout, { method: 'POST' });
+    clearCsrfToken();
   },
 
   async getSession(): Promise<AdminSession | null> {
-    if (API_CONFIG.mode === 'http') {
-      try {
-        const res = await httpRequest<LoginResponse>(API_ENDPOINTS.auth.me);
-        return res.session;
-      } catch {
-        return null;
-      }
-    }
-
-    const raw = sessionStorage.getItem(SIMULATED_SESSION_KEY);
-    if (!raw) return null;
-
     try {
-      return JSON.parse(raw) as AdminSession;
+      const res = await httpRequest<LoginResponse>(API_ENDPOINTS.auth.me, {
+        headers: { 'X-Background-Poll': 'true' },
+      });
+      return res.session;
     } catch {
-      sessionStorage.removeItem(SIMULATED_SESSION_KEY);
       return null;
     }
+  },
+
+  async getSetupStatus(): Promise<SetupStatusResponse> {
+    return httpRequest<SetupStatusResponse>(API_ENDPOINTS.auth.setupStatus);
+  },
+
+  async registerFirstAdmin(email: string, password: string): Promise<{ message: string; next_step: string }> {
+    return httpRequest(API_ENDPOINTS.auth.setupRegister, {
+      method: 'POST',
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+    });
+  },
+
+  async verifyPrimaryEmail(code: string, email?: string): Promise<{ message: string; next_step: string }> {
+    return httpRequest(API_ENDPOINTS.auth.setupVerifyPrimary, {
+      method: 'POST',
+      body: JSON.stringify({ code: code.trim(), email }),
+    });
+  },
+
+  async initTotpSetup(email?: string): Promise<SetupTotpInitResponse> {
+    return httpRequest<SetupTotpInitResponse>(API_ENDPOINTS.auth.setupTotpInit, {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async confirmTotpSetup(totpCode: string, email?: string): Promise<{ message: string; setup_complete: boolean }> {
+    return httpRequest(API_ENDPOINTS.auth.setupTotpConfirm, {
+      method: 'POST',
+      body: JSON.stringify({ totp_code: totpCode.trim(), email }),
+    });
+  },
+
+  async setRecoveryEmail(recoveryEmail: string, email?: string): Promise<{ message: string; next_step: string }> {
+    return httpRequest(API_ENDPOINTS.auth.setupRecoveryEmail, {
+      method: 'POST',
+      body: JSON.stringify({ recovery_email: recoveryEmail.trim().toLowerCase(), email }),
+    });
+  },
+
+  async verifyRecoveryEmail(code: string, email?: string): Promise<{ message: string; setup_complete: boolean }> {
+    return httpRequest(API_ENDPOINTS.auth.setupVerifyRecovery, {
+      method: 'POST',
+      body: JSON.stringify({ code: code.trim(), email }),
+    });
+  },
+
+  async requestAccountRecovery(payload: RecoveryRequestPayload): Promise<{ message: string }> {
+    return httpRequest(API_ENDPOINTS.auth.recoveryRequest, {
+      method: 'POST',
+      body: JSON.stringify({
+        email: payload.email.trim().toLowerCase(),
+        recovery_email: payload.recovery_email.trim().toLowerCase(),
+      }),
+    });
+  },
+
+  async completeAccountRecovery(payload: RecoveryVerifyPayload): Promise<{ message: string; next_step: string }> {
+    return httpRequest(API_ENDPOINTS.auth.recoveryVerify, {
+      method: 'POST',
+      body: JSON.stringify({
+        email: payload.email.trim().toLowerCase(),
+        recovery_email: payload.recovery_email.trim().toLowerCase(),
+        code: payload.code.trim(),
+        new_password: payload.new_password,
+      }),
+    });
   },
 };

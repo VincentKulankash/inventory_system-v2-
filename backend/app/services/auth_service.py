@@ -11,9 +11,10 @@ from app.services.totp_service import verify_totp_code
 SESSION_CREATED_AT_KEY = "session_created_at"
 LAST_ACTIVITY_AT_KEY = "last_activity_at"
 AUTHENTICATED_AT_ISO_KEY = "authenticated_at"
+SESSION_TOTP_EPOCH_KEY = "session_totp_epoch"
 
 # Endpoints that inspect session/CSRF/health without refreshing idle timeout
-PASSIVE_ENDPOINTS = frozenset({"auth.me", "auth.csrf_token", "health"})
+PASSIVE_ENDPOINTS = frozenset({"auth.me", "auth.csrf_token", "auth.setup_status", "health"})
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,8 @@ def _establish_authenticated_session(user: User) -> None:
     session[SESSION_CREATED_AT_KEY] = now_ts
     session[LAST_ACTIVITY_AT_KEY] = now_ts
     session[AUTHENTICATED_AT_ISO_KEY] = now.isoformat()
+    if user.totp_enabled_at:
+        session[SESSION_TOTP_EPOCH_KEY] = user.totp_enabled_at.isoformat()
 
 
 def authenticate_user(email: str, password: str, totp_code: str) -> AuthResult:
@@ -87,6 +90,13 @@ def enforce_session_policy() -> None:
         return
 
     if not current_user.is_setup_complete():
+        logout_current_user()
+        return
+
+    expected_epoch = (
+        current_user.totp_enabled_at.isoformat() if current_user.totp_enabled_at else None
+    )
+    if not expected_epoch or session.get(SESSION_TOTP_EPOCH_KEY) != expected_epoch:
         logout_current_user()
         return
 

@@ -1,7 +1,7 @@
 from flask import Flask, jsonify
 from flask_wtf.csrf import CSRFError
 
-from app.extensions import cors, csrf, db, login_manager, migrate
+from app.extensions import cors, csrf, db, limiter, login_manager, migrate
 from app.routes.auth import auth_bp
 from app.services.auth_service import enforce_session_policy
 from config import Config
@@ -35,6 +35,7 @@ def create_app(test_config: dict | None = None):
             return None
 
     csrf.init_app(app)
+    limiter.init_app(app)
 
     cors.init_app(
         app,
@@ -51,6 +52,10 @@ def create_app(test_config: dict | None = None):
     @app.errorhandler(CSRFError)
     def handle_csrf_error(error):
         return jsonify({"error": "CSRF validation failed", "details": error.description}), 400
+
+    @app.errorhandler(429)
+    def handle_rate_limit_error(_error):
+        return jsonify({"error": "Too many requests. Please try again later."}), 429
 
     @app.route("/api/health", methods=["GET"])
     def health():

@@ -57,9 +57,11 @@ class User(UserMixin, db.Model):
         return str(self.user_id)
 
     def is_setup_complete(self) -> bool:
-        """Return True only when email verification, TOTP, and setup are all complete."""
+        """Return True only when primary/recovery emails, TOTP, and setup are complete."""
         return bool(
             self.email_verified_at
+            and self.recovery_email
+            and self.recovery_email_verified_at
             and self.totp_secret
             and self.totp_enabled_at
             and self.setup_completed_at
