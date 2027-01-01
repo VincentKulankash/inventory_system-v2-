@@ -1,3 +1,4 @@
+
 import { ApiClientError } from '../types/api';
 import type { AdminSession, LoginRequest, LoginResponse } from '../types/auth';
 import { API_CONFIG, API_ENDPOINTS, httpRequest, simulateLatency } from './api';
@@ -6,40 +7,48 @@ const SIMULATED_SESSION_KEY = 'mbogo_v2_simulated_session';
 
 /**
  * Simulated single-administrator credentials for frontend-only prototyping.
- * Real password hashing and session management will be handled by the future Flask backend.
+ * Real password hashing and session management will be handled by the Flask backend.
  */
 export const SIMULATED_ADMIN_HINT = {
-  username: 'admin',
+  email: 'admin@example.com',
   password: 'password123',
 } as const;
 
 export const authService = {
   async login(payload: LoginRequest): Promise<LoginResponse> {
     if (API_CONFIG.mode === 'http') {
+      const email = payload.email.trim().toLowerCase();
+
       return httpRequest<LoginResponse>(API_ENDPOINTS.auth.login, {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          email,
+          password: payload.password,
+        }),
       });
     }
 
     await simulateLatency(180);
 
-    const username = payload.username.trim();
+    const email = payload.email.trim().toLowerCase();
     const password = payload.password;
 
-    if (!username || !password) {
-      throw new ApiClientError('Please enter both username and password.', 400);
+    if (!email || !password) {
+      throw new ApiClientError('Please enter both email and password.', 400);
     }
 
-    if (username.toLowerCase() !== SIMULATED_ADMIN_HINT.username || password.length < 4) {
+    if (
+      email !== SIMULATED_ADMIN_HINT.email ||
+      password.length < 4
+    ) {
       throw new ApiClientError(
-        'Invalid administrator credentials. Use username "admin" for the frontend prototype.',
+        'Invalid administrator credentials. Use the configured email for the frontend prototype.',
         401,
       );
     }
 
     const session: AdminSession = {
-      username: 'admin',
+      email,
       displayName: 'Store Administrator',
       authenticatedAt: new Date().toISOString(),
       authMode: 'simulated',
@@ -71,6 +80,7 @@ export const authService = {
 
     const raw = sessionStorage.getItem(SIMULATED_SESSION_KEY);
     if (!raw) return null;
+
     try {
       return JSON.parse(raw) as AdminSession;
     } catch {

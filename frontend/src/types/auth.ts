@@ -1,5 +1,5 @@
 export interface AdminSession {
-  username: string;
+  email: string;
   displayName: string;
   authenticatedAt: string;
   /** Clearly distinguishes simulated frontend auth from future Flask backend sessions. */
@@ -7,7 +7,7 @@ export interface AdminSession {
 }
 
 export interface LoginRequest {
-  username: string;
+  email: string;
   password: string;
 }
 

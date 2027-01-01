@@ -1,3 +1,4 @@
+
 import { Eye, EyeSlash, LockKey, SignIn } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -17,7 +18,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [username, setUsername] = useState<string>(SIMULATED_ADMIN_HINT.username);
+  const [email, setEmail] = useState<string>(SIMULATED_ADMIN_HINT.email);
   const [password, setPassword] = useState<string>(SIMULATED_ADMIN_HINT.password);
   const [showPassword, setShowPassword] = useState(false);
   const [issues, setIssues] = useState<ValidationIssue[]>([]);
@@ -35,18 +36,28 @@ export function LoginPage() {
     setAuthError('');
 
     const nextIssues: ValidationIssue[] = [];
-    if (!username.trim()) {
-      nextIssues.push({ fieldId: 'login-username', message: 'Enter the administrator username.' });
+
+    if (!email.trim()) {
+      nextIssues.push({
+        fieldId: 'login-email',
+        message: 'Enter the administrator email address.',
+      });
     }
+
     if (!password) {
-      nextIssues.push({ fieldId: 'login-password', message: 'Enter your password.' });
+      nextIssues.push({
+        fieldId: 'login-password',
+        message: 'Enter your password.',
+      });
     }
+
     setIssues(nextIssues);
     if (nextIssues.length > 0) return;
 
     setSubmitting(true);
+
     try {
-      await login({ username, password });
+      await login({ email: email.trim().toLowerCase(), password });
       showToast('Signed in as Store Administrator.', 'success');
       navigate(from, { replace: true });
     } catch (err) {
@@ -56,7 +67,7 @@ export function LoginPage() {
     }
   };
 
-  const usernameError = issues.find((i) => i.fieldId === 'login-username')?.message;
+  const emailError = issues.find((i) => i.fieldId === 'login-email')?.message;
   const passwordError = issues.find((i) => i.fieldId === 'login-password')?.message;
 
   return (
@@ -83,7 +94,7 @@ export function LoginPage() {
             <p className="mt-1 leading-relaxed">
               This stage runs against frontend mock data. Demo credentials:{' '}
               <code className="font-data rounded bg-white px-1 py-0.5 text-foreground">
-                {SIMULATED_ADMIN_HINT.username}
+                {SIMULATED_ADMIN_HINT.email}
               </code>{' '}
               /{' '}
               <code className="font-data rounded bg-white px-1 py-0.5 text-foreground">
@@ -106,21 +117,21 @@ export function LoginPage() {
             ) : null}
 
             <FormField
-              id="login-username"
-              label="Administrator Username"
+              id="login-email"
+              label="Administrator Email"
               required
-              error={usernameError}
+              error={emailError}
             >
               <input
-                id="login-username"
-                type="text"
+                id="login-email"
+                type="email"
                 autoComplete="username"
-                aria-invalid={Boolean(usernameError)}
-                aria-describedby={usernameError ? 'login-username-error' : undefined}
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                aria-invalid={Boolean(emailError)}
+                aria-describedby={emailError ? 'login-email-error' : undefined}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 className={INPUT_BASE_CLASS}
-                placeholder="admin"
+                placeholder="admin@example.com"
               />
             </FormField>
 
