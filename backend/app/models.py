@@ -1,7 +1,6 @@
-
 from flask_login import UserMixin
-from app.extensions import db
 
+from app.extensions import db
 
 # USER MODEL
 # Stores the administrator account used to access the system.
@@ -56,6 +55,15 @@ class User(UserMixin, db.Model):
     # We override the default because our primary key is user_id, not id.
     def get_id(self):
         return str(self.user_id)
+
+    def is_setup_complete(self) -> bool:
+        """Return True only when email verification, TOTP, and setup are all complete."""
+        return bool(
+            self.email_verified_at
+            and self.totp_secret
+            and self.totp_enabled_at
+            and self.setup_completed_at
+        )
 
     __table_args__ = (
         db.CheckConstraint(

@@ -10,6 +10,7 @@ import { ErrorSummary, FormField, INPUT_BASE_CLASS } from '../components/ui/Form
 import type { ValidationIssue } from '../components/ui/FormField';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
+import { API_CONFIG } from '../services/api';
 import { SIMULATED_ADMIN_HINT } from '../services/authService';
 
 export function LoginPage() {
@@ -20,6 +21,7 @@ export function LoginPage() {
 
   const [email, setEmail] = useState<string>(SIMULATED_ADMIN_HINT.email);
   const [password, setPassword] = useState<string>(SIMULATED_ADMIN_HINT.password);
+  const [totpCode, setTotpCode] = useState<string>('');
   const [showPassword, setShowPassword] = useState(false);
   const [issues, setIssues] = useState<ValidationIssue[]>([]);
   const [authError, setAuthError] = useState('');
@@ -51,13 +53,25 @@ export function LoginPage() {
       });
     }
 
+    const trimmedTotp = totpCode.trim();
+    if (API_CONFIG.mode === 'http' && !/^\d{6}$/.test(trimmedTotp)) {
+      nextIssues.push({
+        fieldId: 'login-totp',
+        message: 'Enter the 6-digit authenticator code.',
+      });
+    }
+
     setIssues(nextIssues);
     if (nextIssues.length > 0) return;
 
     setSubmitting(true);
 
     try {
-      await login({ email: email.trim().toLowerCase(), password });
+      await login({
+        email: email.trim().toLowerCase(),
+        password,
+        totp_code: trimmedTotp || undefined,
+      });
       showToast('Signed in as Store Administrator.', 'success');
       navigate(from, { replace: true });
     } catch (err) {
@@ -69,6 +83,7 @@ export function LoginPage() {
 
   const emailError = issues.find((i) => i.fieldId === 'login-email')?.message;
   const passwordError = issues.find((i) => i.fieldId === 'login-password')?.message;
+  const totpError = issues.find((i) => i.fieldId === 'login-totp')?.message;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4 sm:p-6">
@@ -162,6 +177,32 @@ export function LoginPage() {
                   )}
                 </button>
               </div>
+            </FormField>
+
+            <FormField
+              id="login-totp"
+              label="Authenticator Code (TOTP)"
+              required={API_CONFIG.mode === 'http'}
+              hint={
+                API_CONFIG.mode === 'http'
+                  ? 'Enter the 6-digit code from Google Authenticator.'
+                  : 'Required when connected to the Flask backend.'
+              }
+              error={totpError}
+            >
+              <input
+                id="login-totp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                aria-invalid={Boolean(totpError)}
+                aria-describedby={totpError ? 'login-totp-error' : undefined}
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className={`${INPUT_BASE_CLASS} font-data tracking-widest`}
+                placeholder="123456"
+              />
             </FormField>
 
             <Button

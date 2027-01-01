@@ -1,7 +1,7 @@
 
 import { ApiClientError } from '../types/api';
 import type { AdminSession, LoginRequest, LoginResponse } from '../types/auth';
-import { API_CONFIG, API_ENDPOINTS, httpRequest, simulateLatency } from './api';
+import { API_CONFIG, API_ENDPOINTS, clearCsrfToken, httpRequest, simulateLatency } from './api';
 
 const SIMULATED_SESSION_KEY = 'mbogo_v2_simulated_session';
 
@@ -19,13 +19,16 @@ export const authService = {
     if (API_CONFIG.mode === 'http') {
       const email = payload.email.trim().toLowerCase();
 
-      return httpRequest<LoginResponse>(API_ENDPOINTS.auth.login, {
+      const res = await httpRequest<LoginResponse>(API_ENDPOINTS.auth.login, {
         method: 'POST',
         body: JSON.stringify({
           email,
           password: payload.password,
+          totp_code: payload.totp_code?.trim() ?? '',
         }),
       });
+      clearCsrfToken();
+      return res;
     }
 
     await simulateLatency(180);
@@ -61,6 +64,7 @@ export const authService = {
   async logout(): Promise<void> {
     if (API_CONFIG.mode === 'http') {
       await httpRequest<void>(API_ENDPOINTS.auth.logout, { method: 'POST' });
+      clearCsrfToken();
       return;
     }
 

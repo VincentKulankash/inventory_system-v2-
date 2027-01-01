@@ -23,6 +23,7 @@ export const API_CONFIG: {
  */
 export const API_ENDPOINTS = {
   auth: {
+    csrfToken: '/auth/csrf-token',
     login: '/auth/login',
     logout: '/auth/logout',
     me: '/auth/me',
@@ -69,13 +70,47 @@ export async function simulateLatency(ms = API_CONFIG.mockDelayMs): Promise<void
   });
 }
 
+let cachedCsrfToken: string | null = null;
+
+export function clearCsrfToken(): void {
+  cachedCsrfToken = null;
+}
+
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+async function getCsrfToken(): Promise<string> {
+  if (cachedCsrfToken) return cachedCsrfToken;
+
+  const response = await fetch(`${API_CONFIG.baseUrl}${API_ENDPOINTS.auth.csrfToken}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    throw new ApiClientError('Failed to obtain CSRF token.', response.status);
+  }
+  const data = (await response.json()) as { csrf_token?: string };
+  if (!data.csrf_token) {
+    throw new ApiClientError('CSRF token missing from server response.', 500);
+  }
+  cachedCsrfToken = data.csrf_token;
+  return cachedCsrfToken;
+}
+
 export async function httpRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const extraHeaders: Record<string, string> = {};
+
+  if (STATE_CHANGING_METHODS.has(method)) {
+    extraHeaders['X-CSRFToken'] = await getCsrfToken();
+  }
+
   const url = `${API_CONFIG.baseUrl}${path}`;
   const response = await fetch(url, {
     credentials: 'include',
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...extraHeaders,
       ...(init.headers ?? {}),
     },
   });
