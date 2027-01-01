@@ -11,6 +11,7 @@ from app.services.auth_service import (
     normalize_email,
 )
 from app.services.onboarding_service import (
+    ONBOARDING_USER_ID_KEY,
     confirm_totp_setup,
     get_setup_status,
     init_totp_setup,
@@ -38,6 +39,11 @@ def _rate_limit_ip_email() -> str:
     raw_email = data.get("email") if isinstance(data, dict) else ""
     email = normalize_email(raw_email) if isinstance(raw_email, str) else ""
     return f"{_rate_limit_ip()}:{email}"
+
+
+def _rate_limit_ip_onboarding() -> str:
+    onboarding_id = session.get(ONBOARDING_USER_ID_KEY, "")
+    return f"{_rate_limit_ip()}:{onboarding_id}"
 
 
 def _rate_limit_ip_email_purpose() -> str:
@@ -132,6 +138,8 @@ def setup_status():
 
 
 @auth_bp.route("/setup/register", methods=["POST"])
+@limiter.limit("5 per 15 minutes", key_func=_rate_limit_ip_email)
+@limiter.limit("10 per hour", key_func=_rate_limit_ip)
 def setup_register():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -154,12 +162,11 @@ def setup_verify_primary_email():
     if not isinstance(data, dict):
         return jsonify({"error": "Invalid JSON request body"}), 400
 
-    raw_email = data.get("email") if isinstance(data.get("email"), str) else None
     code = data.get("code")
     if not isinstance(code, str) or not code.strip():
         return jsonify({"error": "Verification code is required"}), 400
 
-    result = verify_primary_email(raw_email, code)
+    result = verify_primary_email(code)
     if not result.ok:
         return jsonify({"error": result.error}), result.status_code
     return jsonify(result.data), result.status_code
@@ -167,27 +174,25 @@ def setup_verify_primary_email():
 
 @auth_bp.route("/setup/totp/init", methods=["POST"])
 def setup_totp_init():
-    data = request.get_json(silent=True) or {}
-    raw_email = data.get("email") if isinstance(data, dict) and isinstance(data.get("email"), str) else None
-
-    result = init_totp_setup(raw_email)
+    result = init_totp_setup()
     if not result.ok:
         return jsonify({"error": result.error}), result.status_code
     return jsonify(result.data), result.status_code
 
 
 @auth_bp.route("/setup/totp/confirm", methods=["POST"])
+@limiter.limit("5 per 15 minutes", key_func=_rate_limit_ip_onboarding)
+@limiter.limit("15 per hour", key_func=_rate_limit_ip)
 def setup_totp_confirm():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "Invalid JSON request body"}), 400
 
-    raw_email = data.get("email") if isinstance(data.get("email"), str) else None
     totp_code = data.get("totp_code")
     if not isinstance(totp_code, str) or not totp_code.strip():
         return jsonify({"error": "Authenticator code is required"}), 400
 
-    result = confirm_totp_setup(totp_code, raw_email)
+    result = confirm_totp_setup(totp_code)
     if not result.ok:
         return jsonify({"error": result.error}), result.status_code
     return jsonify(result.data), result.status_code
@@ -200,11 +205,10 @@ def setup_recovery_email():
         return jsonify({"error": "Invalid JSON request body"}), 400
 
     recovery_email = data.get("recovery_email")
-    raw_email = data.get("email") if isinstance(data.get("email"), str) else None
     if not isinstance(recovery_email, str) or not recovery_email.strip():
         return jsonify({"error": "Recovery email is required"}), 400
 
-    result = set_recovery_email(recovery_email, raw_email)
+    result = set_recovery_email(recovery_email)
     if not result.ok:
         return jsonify({"error": result.error}), result.status_code
     return jsonify(result.data), result.status_code
@@ -217,11 +221,10 @@ def setup_verify_recovery_email():
         return jsonify({"error": "Invalid JSON request body"}), 400
 
     code = data.get("code")
-    raw_email = data.get("email") if isinstance(data.get("email"), str) else None
     if not isinstance(code, str) or not code.strip():
         return jsonify({"error": "Verification code is required"}), 400
 
-    result = verify_recovery_email(code, raw_email)
+    result = verify_recovery_email(code)
     if not result.ok:
         return jsonify({"error": result.error}), result.status_code
     return jsonify(result.data), result.status_code
@@ -234,12 +237,11 @@ def setup_resend_code():
     if not isinstance(data, dict):
         return jsonify({"error": "Invalid JSON request body"}), 400
 
-    raw_email = data.get("email") if isinstance(data.get("email"), str) else None
     purpose = data.get("purpose")
     if not isinstance(purpose, str) or not purpose.strip():
         return jsonify({"error": "Verification purpose is required"}), 400
 
-    result = resend_setup_code(raw_email, purpose.strip())
+    result = resend_setup_code(purpose.strip())
     if not result.ok:
         return jsonify({"error": result.error}), result.status_code
     return jsonify(result.data), result.status_code

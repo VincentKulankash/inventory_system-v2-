@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from flask import current_app
+from sqlalchemy import case
 
 from app.extensions import db
 from app.models import EmailVerificationCode
@@ -53,7 +54,7 @@ def _as_utc(dt: datetime) -> datetime:
 def issue_verification_code(user_id: int, purpose: str, sent_to: str) -> str:
     """
     Generate a single-use 6-digit verification code valid for 10 minutes.
-    Invalidates any prior unconsumed codes for the same user and purpose.
+    Atomically invalidates any prior unconsumed codes for the same user and purpose.
     """
     if purpose not in VALID_PURPOSES:
         raise ValueError(f"Invalid verification purpose: {purpose}")
@@ -61,14 +62,11 @@ def issue_verification_code(user_id: int, purpose: str, sent_to: str) -> str:
     now = datetime.now(timezone.utc)
     normalized_recipient = sent_to.strip().lower()
 
-    # Invalidate previous outstanding codes for the same user and purpose
-    outstanding = EmailVerificationCode.query.filter_by(
-        user_id=user_id,
-        purpose=purpose,
-        consumed_at=None,
-    ).all()
-    for prior in outstanding:
-        prior.consumed_at = now
+    EmailVerificationCode.query.filter(
+        EmailVerificationCode.user_id == user_id,
+        EmailVerificationCode.purpose == purpose,
+        EmailVerificationCode.consumed_at.is_(None),
+    ).update({"consumed_at": now}, synchronize_session=False)
 
     raw_code = f"{secrets.randbelow(1_000_000):06d}"
     digest = _compute_code_digest(user_id, purpose, normalized_recipient, raw_code)
@@ -94,7 +92,8 @@ def verify_verification_code(
 ) -> CodeVerificationResult:
     """
     Verify a 6-digit code against the latest unconsumed EmailVerificationCode record.
-    Enforces 10-minute expiry, 5-attempt limit, and single-use consumption.
+    Uses PostgreSQL row locking (SELECT FOR UPDATE) when available and atomic
+    conditional SQL updates to prevent concurrent reuse or lost attempt counts.
     """
     if purpose not in VALID_PURPOSES:
         return CodeVerificationResult(valid=False, error="Invalid verification purpose", status_code=400)
@@ -103,17 +102,17 @@ def verify_verification_code(
         return CodeVerificationResult(valid=False, error="Verification code must be 6 digits", status_code=400)
 
     normalized_recipient = sent_to.strip().lower()
-    record = (
-        EmailVerificationCode.query.filter_by(
-            user_id=user_id,
-            purpose=purpose,
-            sent_to=normalized_recipient,
-            consumed_at=None,
-        )
-        .order_by(EmailVerificationCode.created_at.desc(), EmailVerificationCode.code_id.desc())
-        .first()
-    )
+    query = EmailVerificationCode.query.filter_by(
+        user_id=user_id,
+        purpose=purpose,
+        sent_to=normalized_recipient,
+        consumed_at=None,
+    ).order_by(EmailVerificationCode.created_at.desc(), EmailVerificationCode.code_id.desc())
 
+    if db.engine.dialect.name == "postgresql":
+        query = query.with_for_update()
+
+    record = query.first()
     if not record:
         return CodeVerificationResult(
             valid=False,
@@ -123,7 +122,10 @@ def verify_verification_code(
 
     now = datetime.now(timezone.utc)
     if _as_utc(record.expires_at) <= now:
-        record.consumed_at = now
+        EmailVerificationCode.query.filter(
+            EmailVerificationCode.code_id == record.code_id,
+            EmailVerificationCode.consumed_at.is_(None),
+        ).update({"consumed_at": now}, synchronize_session=False)
         db.session.commit()
         return CodeVerificationResult(
             valid=False,
@@ -132,7 +134,10 @@ def verify_verification_code(
         )
 
     if record.attempts >= MAX_VERIFICATION_ATTEMPTS:
-        record.consumed_at = now
+        EmailVerificationCode.query.filter(
+            EmailVerificationCode.code_id == record.code_id,
+            EmailVerificationCode.consumed_at.is_(None),
+        ).update({"consumed_at": now}, synchronize_session=False)
         db.session.commit()
         return CodeVerificationResult(
             valid=False,
@@ -142,22 +147,55 @@ def verify_verification_code(
 
     expected_digest = _compute_code_digest(user_id, purpose, normalized_recipient, raw_code)
     if not hmac.compare_digest(record.code_digest, expected_digest):
-        record.attempts += 1
-        if record.attempts >= MAX_VERIFICATION_ATTEMPTS:
-            record.consumed_at = now
-            db.session.commit()
+        updated_rows = EmailVerificationCode.query.filter(
+            EmailVerificationCode.code_id == record.code_id,
+            EmailVerificationCode.consumed_at.is_(None),
+            EmailVerificationCode.attempts < MAX_VERIFICATION_ATTEMPTS,
+        ).update(
+            {
+                "attempts": EmailVerificationCode.attempts + 1,
+                "consumed_at": case(
+                    (EmailVerificationCode.attempts + 1 >= MAX_VERIFICATION_ATTEMPTS, now),
+                    else_=None,
+                ),
+            },
+            synchronize_session=False,
+        )
+        db.session.commit()
+
+        if updated_rows == 0:
+            return CodeVerificationResult(
+                valid=False,
+                error="Invalid or expired verification code",
+                status_code=400,
+            )
+
+        refreshed = db.session.get(EmailVerificationCode, record.code_id)
+        if refreshed and refreshed.attempts >= MAX_VERIFICATION_ATTEMPTS:
             return CodeVerificationResult(
                 valid=False,
                 error="Maximum verification attempts exceeded. Please request a new code.",
                 status_code=429,
             )
-        db.session.commit()
         return CodeVerificationResult(
             valid=False,
             error="Invalid verification code",
             status_code=400,
         )
 
-    record.consumed_at = now
+    # Atomic single-use consumption: only one concurrent caller can update 1 row
+    consumed_rows = EmailVerificationCode.query.filter(
+        EmailVerificationCode.code_id == record.code_id,
+        EmailVerificationCode.consumed_at.is_(None),
+        EmailVerificationCode.attempts < MAX_VERIFICATION_ATTEMPTS,
+    ).update({"consumed_at": now}, synchronize_session=False)
     db.session.commit()
+
+    if consumed_rows != 1:
+        return CodeVerificationResult(
+            valid=False,
+            error="Invalid or expired verification code",
+            status_code=400,
+        )
+
     return CodeVerificationResult(valid=True, status_code=200)

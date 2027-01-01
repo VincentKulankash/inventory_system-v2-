@@ -45,10 +45,15 @@ export const authService = {
   },
 
   async registerFirstAdmin(email: string, password: string): Promise<{ message: string; next_step: string }> {
-    return httpRequest(API_ENDPOINTS.auth.setupRegister, {
-      method: 'POST',
-      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
-    });
+    const res = await httpRequest<{ message: string; next_step: string }>(
+      API_ENDPOINTS.auth.setupRegister,
+      {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      },
+    );
+    clearCsrfToken();
+    return res;
   },
 
   async verifyPrimaryEmail(code: string, email?: string): Promise<{ message: string; next_step: string }> {
@@ -97,14 +102,19 @@ export const authService = {
   },
 
   async completeAccountRecovery(payload: RecoveryVerifyPayload): Promise<{ message: string; next_step: string }> {
-    return httpRequest(API_ENDPOINTS.auth.recoveryVerify, {
-      method: 'POST',
-      body: JSON.stringify({
-        email: payload.email.trim().toLowerCase(),
-        recovery_email: payload.recovery_email.trim().toLowerCase(),
-        code: payload.code.trim(),
-        new_password: payload.new_password,
-      }),
-    });
+    const res = await httpRequest<{ message: string; next_step: string }>(
+      API_ENDPOINTS.auth.recoveryVerify,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          email: payload.email.trim().toLowerCase(),
+          recovery_email: payload.recovery_email.trim().toLowerCase(),
+          code: payload.code.trim(),
+          new_password: payload.new_password,
+        }),
+      },
+    );
+    clearCsrfToken();
+    return res;
   },
 };

@@ -1,3 +1,13 @@
+"""
+Email delivery interface for verification codes and recovery notifications.
+
+IMPORTANT LIMITATION:
+Actual outbound SMTP/email delivery is NOT implemented yet. Outside of
+`TESTING` mode, this module only logs non-sensitive delivery events and does
+not transmit emails. Configure an actual SMTP/mail provider before client or
+production deployment.
+"""
+
 import logging
 
 from flask import current_app
@@ -15,8 +25,8 @@ def send_verification_code_email(to_email: str, code: str, purpose: str) -> None
     """
     Dispatch a 6-digit verification code to the target email address.
 
-    Never logs the raw verification code. In TESTING mode, appends to
-    `app.extensions["email_outbox"]` so tests can verify delivery.
+    Never logs the raw verification code or target email. In TESTING mode,
+    appends to `app.extensions["email_outbox"]` so tests can verify delivery.
     """
     _record_test_outbox(
         {
@@ -26,7 +36,7 @@ def send_verification_code_email(to_email: str, code: str, purpose: str) -> None
             "purpose": purpose,
         }
     )
-    logger.info("Dispatched verification email for purpose=%s", purpose)
+    logger.info("Verification email queued (purpose=%s); live SMTP not configured", purpose)
 
 
 def send_recovery_notification_email(to_email: str) -> None:
@@ -37,4 +47,4 @@ def send_recovery_notification_email(to_email: str) -> None:
             "to_email": to_email,
         }
     )
-    logger.info("Dispatched account recovery notification to primary email")
+    logger.info("Account recovery notification queued; live SMTP not configured")

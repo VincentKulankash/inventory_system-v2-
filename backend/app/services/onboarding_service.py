@@ -74,23 +74,19 @@ def get_setup_status() -> dict:
         "setup_complete": setup_complete,
         "next_step": "complete" if setup_complete else get_next_onboarding_step(user),
     }
-    if not setup_complete:
+    if not setup_complete and session.get(ONBOARDING_USER_ID_KEY) == user.user_id:
         payload["email"] = user.email
     return payload
 
 
-def _resolve_onboarding_user(email: str | None = None) -> User | None:
+def _resolve_onboarding_user() -> User | None:
     onboarding_id = session.get(ONBOARDING_USER_ID_KEY)
-    if onboarding_id:
-        user = db.session.get(User, onboarding_id)
-        if user and not user.is_setup_complete():
-            return user
+    if not onboarding_id:
+        return None
 
-    if email:
-        normalized = normalize_email(email)
-        user = User.query.filter_by(email=normalized).first()
-        if user and not user.is_setup_complete():
-            return user
+    user = db.session.get(User, onboarding_id)
+    if user and not user.is_setup_complete():
+        return user
 
     return None
 
@@ -127,6 +123,7 @@ def register_first_admin(raw_email: str, password: str) -> OnboardingResult:
                 error="Administrator setup is already in progress",
             )
 
+        session.clear()
         session[ONBOARDING_USER_ID_KEY] = existing.user_id
         if not existing.email_verified_at:
             code = issue_verification_code(
@@ -159,6 +156,7 @@ def register_first_admin(raw_email: str, password: str) -> OnboardingResult:
             error="Administrator account already exists",
         )
 
+    session.clear()
     session[ONBOARDING_USER_ID_KEY] = user.user_id
     code = issue_verification_code(user.user_id, "verify_primary_email", user.email)
     send_verification_code_email(user.email, code, "verify_primary_email")
@@ -174,13 +172,16 @@ def register_first_admin(raw_email: str, password: str) -> OnboardingResult:
     )
 
 
-def verify_primary_email(raw_email: str | None, code: str) -> OnboardingResult:
-    user = _resolve_onboarding_user(raw_email)
+def verify_primary_email(code: str) -> OnboardingResult:
+    user = _resolve_onboarding_user()
     if not user:
-        return OnboardingResult(ok=False, status_code=404, error="No pending setup found")
+        return OnboardingResult(
+            ok=False,
+            status_code=401,
+            error="Active onboarding session required",
+        )
 
     if user.email_verified_at:
-        session[ONBOARDING_USER_ID_KEY] = user.user_id
         return OnboardingResult(
             ok=True,
             status_code=200,
@@ -214,10 +215,14 @@ def verify_primary_email(raw_email: str | None, code: str) -> OnboardingResult:
     )
 
 
-def init_totp_setup(raw_email: str | None = None) -> OnboardingResult:
-    user = _resolve_onboarding_user(raw_email)
+def init_totp_setup() -> OnboardingResult:
+    user = _resolve_onboarding_user()
     if not user:
-        return OnboardingResult(ok=False, status_code=404, error="No pending setup found")
+        return OnboardingResult(
+            ok=False,
+            status_code=401,
+            error="Active onboarding session required",
+        )
 
     if not user.email_verified_at:
         return OnboardingResult(
@@ -251,10 +256,14 @@ def init_totp_setup(raw_email: str | None = None) -> OnboardingResult:
     )
 
 
-def confirm_totp_setup(totp_code: str, raw_email: str | None = None) -> OnboardingResult:
-    user = _resolve_onboarding_user(raw_email)
+def confirm_totp_setup(totp_code: str) -> OnboardingResult:
+    user = _resolve_onboarding_user()
     if not user:
-        return OnboardingResult(ok=False, status_code=404, error="No pending setup found")
+        return OnboardingResult(
+            ok=False,
+            status_code=401,
+            error="Active onboarding session required",
+        )
 
     if not user.email_verified_at or not user.totp_secret:
         return OnboardingResult(
@@ -292,10 +301,14 @@ def confirm_totp_setup(totp_code: str, raw_email: str | None = None) -> Onboardi
     )
 
 
-def set_recovery_email(raw_recovery_email: str, raw_email: str | None = None) -> OnboardingResult:
-    user = _resolve_onboarding_user(raw_email)
+def set_recovery_email(raw_recovery_email: str) -> OnboardingResult:
+    user = _resolve_onboarding_user()
     if not user:
-        return OnboardingResult(ok=False, status_code=404, error="No pending setup found")
+        return OnboardingResult(
+            ok=False,
+            status_code=401,
+            error="Active onboarding session required",
+        )
 
     if not user.email_verified_at or not user.totp_enabled_at:
         return OnboardingResult(
@@ -339,10 +352,14 @@ def set_recovery_email(raw_recovery_email: str, raw_email: str | None = None) ->
     )
 
 
-def verify_recovery_email(code: str, raw_email: str | None = None) -> OnboardingResult:
-    user = _resolve_onboarding_user(raw_email)
+def verify_recovery_email(code: str) -> OnboardingResult:
+    user = _resolve_onboarding_user()
     if not user:
-        return OnboardingResult(ok=False, status_code=404, error="No pending setup found")
+        return OnboardingResult(
+            ok=False,
+            status_code=401,
+            error="Active onboarding session required",
+        )
 
     if not user.recovery_email:
         return OnboardingResult(
@@ -384,16 +401,16 @@ def verify_recovery_email(code: str, raw_email: str | None = None) -> Onboarding
     )
 
 
-def resend_setup_code(raw_email: str | None, purpose: str) -> OnboardingResult:
+def resend_setup_code(purpose: str) -> OnboardingResult:
     if purpose not in {"verify_primary_email", "verify_recovery_email"}:
         return OnboardingResult(ok=False, status_code=400, error="Invalid verification purpose")
 
-    user = _resolve_onboarding_user(raw_email)
+    user = _resolve_onboarding_user()
     if not user:
         return OnboardingResult(
-            ok=True,
-            status_code=200,
-            data={"message": "If setup is pending, a verification code has been sent."},
+            ok=False,
+            status_code=401,
+            error="Active onboarding session required",
         )
 
     target_email = user.email if purpose == "verify_primary_email" else user.recovery_email
